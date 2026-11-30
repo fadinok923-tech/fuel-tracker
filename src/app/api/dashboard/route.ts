@@ -68,11 +68,11 @@ export async function GET(req: NextRequest) {
   const totalMaintenanceCost = maintenance.reduce((s, m) => s + (m.amount || 0), 0)
   const totalOperatingCost = totalFuelCost + totalMaintenanceCost
 
-  // Average KM/L across all entries (only those with distance > 0)
-  const validFuel = fuelEntries.filter(f => f.distance && f.distance > 0)
-  const avgKmPerLiter = validFuel.length > 0
-    ? validFuel.reduce((s, f) => s + (f.kmPerLiter || 0), 0) / validFuel.length
-    : 0
+  // Weighted KM/L: only include fuel fills with a measured distance.
+  const validFuel = fuelEntries.filter(f => f.distance && f.distance > 0 && f.liters > 0)
+  const measuredDistance = validFuel.reduce((sum, fuel) => sum + (fuel.distance || 0), 0)
+  const measuredLiters = validFuel.reduce((sum, fuel) => sum + fuel.liters, 0)
+  const avgKmPerLiter = measuredLiters > 0 ? measuredDistance / measuredLiters : 0
   const avgFuelCost = fuelEntries.length > 0 ? totalFuelCost / fuelEntries.length : 0
   const avgCostPerKm = monthlyKm > 0 ? totalFuelCost / monthlyKm : 0
 
