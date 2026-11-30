@@ -26,6 +26,7 @@ export function FuelView() {
   const canEdit = user?.role === 'ADMIN' || user?.role === 'MANAGER'
 
   const [entries, setEntries] = useState<any[]>([])
+  const [summary, setSummary] = useState({ totalCost: 0, totalLiters: 0, totalDistance: 0, avgKmL: 0 })
   const [filters, setFilters] = useState({ vehicleId: 'all', driverId: 'all', paymentMethod: 'all', from: '', to: '' })
   const requestSequence = useRef(0)
   const [vehicles, setVehicles] = useState<any[]>([])
@@ -55,6 +56,7 @@ export function FuelView() {
       if (filters.paymentMethod !== 'all') params.set('paymentMethod', filters.paymentMethod)
       if (filters.from) params.set('from', filters.from)
       if (filters.to) params.set('to', filters.to)
+      if (searchQuery.trim()) params.set('q', searchQuery.trim())
       const fuelRequest = api(`/api/fuel?${params.toString()}`)
       let f: any
       let v: any
@@ -65,6 +67,7 @@ export function FuelView() {
       setEntries(current => offset ? [...current, ...f.entries] : f.entries)
       setHasMore(f.hasMore)
       if (offset === 0) {
+        setSummary(f.summary || { totalCost: 0, totalLiters: 0, totalDistance: 0, avgKmL: 0 })
         setVehicles(v.vehicles); setDrivers(d.drivers)
       }
     } catch (e: any) {
@@ -75,7 +78,7 @@ export function FuelView() {
       if (requestId === requestSequence.current) setLoading(false)
     }
   }
-  useEffect(() => { load(0) }, [filters])
+  useEffect(() => { load(0) }, [filters, searchQuery])
 
   const filtered = entries.filter(e => {
     if (!searchQuery) return true
@@ -179,13 +182,11 @@ export function FuelView() {
     load()
   }
 
-  // Aggregate stats
-  const totalCost = filtered.reduce((s, e) => s + (e.totalCost || 0), 0)
-  const totalLiters = filtered.reduce((s, e) => s + (e.liters || 0), 0)
-  const totalKm = filtered.reduce((s, e) => s + (e.distance || 0), 0)
-  const avgKmL = filtered.filter(e => e.kmPerLiter).length > 0
-    ? filtered.filter(e => e.kmPerLiter).reduce((s, e) => s + (e.kmPerLiter || 0), 0) / filtered.filter(e => e.kmPerLiter).length
-    : 0
+  // Summary is aggregated server-side across every record matching the filters.
+  const totalCost = summary.totalCost
+  const totalLiters = summary.totalLiters
+  const totalKm = summary.totalDistance
+  const avgKmL = summary.avgKmL
 
   return (
     <div className="space-y-4">
