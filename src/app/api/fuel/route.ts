@@ -99,6 +99,25 @@ export async function POST(req: NextRequest) {
   if (!user) return unauthorizedResponse()
   if (!isManager(user) && user.role !== 'DRIVER') return forbiddenResponse()
   const body = await req.json()
+  const hasClientRequestId = body.clientRequestId !== undefined && body.clientRequestId !== null
+  const clientRequestId = typeof body.clientRequestId === 'string' ? body.clientRequestId.trim() : ''
+  if (hasClientRequestId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientRequestId)) {
+    return NextResponse.json({ error: 'Invalid offline request ID' }, { status: 400 })
+  }
+  if (clientRequestId) {
+    const priorEntry = await db.fuelEntry.findUnique({
+      where: { id: clientRequestId },
+      select: {
+        id: true, vehicleId: true, date: true, totalCost: true, userId: true,
+        vehicle: { select: { vehicleNumber: true } },
+      },
+    })
+    if (priorEntry) {
+      if (priorEntry.userId !== user.id) return NextResponse.json({ error: 'This request ID is already in use' }, { status: 409 })
+      const { userId: _ownerId, ...entry } = priorEntry
+      return NextResponse.json({ entry, alreadyRecorded: true })
+    }
+  }
   let {
     date, vehicleId, driverId, odometer, liters, pricePerLiter,
     fuelStation, invoiceNumber, paymentMethod, notes, receiptImage,
@@ -189,6 +208,7 @@ export async function POST(req: NextRequest) {
   const entry = await db.$transaction(async tx => {
     const created = await tx.fuelEntry.create({
       data: {
+        ...(clientRequestId ? { id: clientRequestId } : {}),
         date: entryDate,
         vehicleId, driverId: driverId || null,
         odometerCycle: vehicle.odometerCycle,
