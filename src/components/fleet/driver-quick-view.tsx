@@ -6,10 +6,10 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { api, createFuelEntryWithConfirmation, fmtCurrency, fmtNumber, fmtDate } from '@/lib/fleet'
+import { api, fmtCurrency, fmtNumber, fmtDate } from '@/lib/fleet'
 import { useAuth } from '@/lib/store'
 import { listOfflineFuelEntries, removeOfflineFuelEntry, saveOfflineFuelEntry, type OfflineFuelEntry } from '@/lib/offline-fuel-queue'
-import { Zap, Fuel, Route, Gauge, CheckCircle2, TrendingUp, History, ScanLine, Upload, Sparkles, Loader2, CloudUpload, RefreshCw, Trash2, WifiOff, Wifi, AlertCircle } from 'lucide-react'
+import { Zap, Fuel, Route, Gauge, CheckCircle2, TrendingUp, History, ScanLine, Upload, Sparkles, Loader2, RefreshCw, Trash2, WifiOff, Wifi, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { LoadError } from './load-error'
 
@@ -385,7 +385,7 @@ export function DriverQuickView() {
         </CardContent>
       </Card>
 
-      {(queuedFuel.length > 0 || storageIssue) && (
+      {(queuedFuel.length > 0 || storageIssue || !isOnline) && (
         <Card className="border-amber-200 dark:border-amber-900">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
