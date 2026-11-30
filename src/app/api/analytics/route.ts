@@ -67,8 +67,10 @@ export async function GET(req: NextRequest) {
     const totalFuelCost = mFuel.reduce((s, f) => s + f.totalCost, 0)
     const totalKm = mTrips.reduce((s, t) => s + t.distance, 0)
     const totalMaintCost = mMaint.reduce((s, m) => s + m.amount, 0)
-    const validFuel = mFuel.filter(f => f.distance && f.distance > 0 && f.kmPerLiter)
-    const avgKmL = validFuel.length ? validFuel.reduce((s, f) => s + (f.kmPerLiter || 0), 0) / validFuel.length : 0
+    const validFuel = mFuel.filter(f => f.distance && f.distance > 0 && f.liters > 0)
+    const measuredDistance = validFuel.reduce((sum, fuel) => sum + (fuel.distance || 0), 0)
+    const measuredLiters = validFuel.reduce((sum, fuel) => sum + fuel.liters, 0)
+    const avgKmL = measuredLiters > 0 ? measuredDistance / measuredLiters : 0
     const priceWeight = mFuel.reduce((s, f) => s + f.liters, 0)
     const averagePrice = priceWeight ? mFuel.reduce((s, f) => s + f.pricePerLiter * f.liters, 0) / priceWeight : 0
     monthlyData.push({ month: label, year: mStart.getFullYear(), fuelCost: money(totalFuelCost), maintenanceCost: money(totalMaintCost), km: Math.round(totalKm), avgKmL: Number(avgKmL.toFixed(2)), fuelLiters: Number(mFuel.reduce((s, f) => s + f.liters, 0).toFixed(1)) })
