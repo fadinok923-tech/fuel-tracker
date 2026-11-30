@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, createFuelEntryWithConfirmation, fmtCurrency, fmtNumber, fmtDate } from '@/lib/fleet'
 import { useAuth } from '@/lib/store'
-import { Zap, Fuel, Route, Gauge, CheckCircle2, TrendingUp, History, ScanLine, Upload, Sparkles, Loader2 } from 'lucide-react'
+import { listOfflineFuelEntries, removeOfflineFuelEntry, saveOfflineFuelEntry, type OfflineFuelEntry } from '@/lib/offline-fuel-queue'
+import { Zap, Fuel, Route, Gauge, CheckCircle2, TrendingUp, History, ScanLine, Upload, Sparkles, Loader2, CloudUpload, RefreshCw, Trash2, WifiOff, Wifi, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { LoadError } from './load-error'
 
@@ -40,6 +42,15 @@ async function compressReceipt(file: File) {
   })
 }
 
+function createFuelRequestId() {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  return Array.from(bytes, (byte, index) => `${[4, 6, 8, 10].includes(index) ? '-' : ''}${byte.toString(16).padStart(2, '0')}`).join('')
+}
+
 export function DriverQuickView() {
   const { user } = useAuth()
   const [vehicles, setVehicles] = useState<any[]>([])
@@ -52,6 +63,12 @@ export function DriverQuickView() {
   const [receiptName, setReceiptName] = useState('')
   const [scanNotes, setScanNotes] = useState<string[]>([])
   const [scanSummary, setScanSummary] = useState<any | null>(null)
+  const [isOnline, setIsOnline] = useState(true)
+  const [queuedFuel, setQueuedFuel] = useState<OfflineFuelEntry[]>([])
+  const [storageIssue, setStorageIssue] = useState('')
+  const [syncingQueue, setSyncingQueue] = useState(false)
+  const [sendingQueueId, setSendingQueueId] = useState('')
+  const queueLock = useRef(false)
   const receiptInput = useRef<HTMLInputElement>(null)
 
   // Fuel form
@@ -81,6 +98,128 @@ export function DriverQuickView() {
     } catch (e: any) { setLoadError(e.message || 'Please check your connection.') }
   }
   useEffect(() => { load() }, [])
+
+  const refreshQueuedFuel = async () => {
+    if (!user?.id) {
+      setQueuedFuel([])
+      return
+    }
+    try {
+      const entries = await listOfflineFuelEntries(user.id)
+      setQueuedFuel(entries)
+      setStorageIssue('')
+    } catch (error: any) {
+      setStorageIssue(error.message || 'Offline storage is unavailable in this browser.')
+    }
+  }
+
+  const syncQueuedFuel = async () => {
+    if (!user?.id || typeof navigator === 'undefined' || !navigator.onLine || queueLock.current) return
+    queueLock.current = true
+    setSyncingQueue(true)
+    let synced = 0
+    try {
+      const entries = await listOfflineFuelEntries(user.id)
+      for (const queued of entries) {
+        if (queued.status !== 'pending') continue
+        try {
+          await api('/api/fuel', { method: 'POST', body: JSON.stringify(queued.payload) })
+          await removeOfflineFuelEntry(queued.id)
+          synced += 1
+        } catch (error: any) {
+          if (error.status && error.status >= 400 && error.status < 500) {
+            await saveOfflineFuelEntry({
+              ...queued,
+              status: 'needs-review',
+              message: error.body?.error || error.message || 'The server needs you to review this entry.',
+              duplicateConfirmationRequired: Boolean(error.body?.duplicateConfirmationRequired),
+            })
+          } else {
+            await saveOfflineFuelEntry({ ...queued, message: 'Waiting for a stable connection. The entry is still saved on this device.' })
+          }
+          break
+        }
+      }
+      if (synced) {
+        toast.success(`${synced} offline fuel ${synced === 1 ? 'entry' : 'entries'} synced`)
+        load()
+      }
+      await refreshQueuedFuel()
+    } catch (error: any) {
+      setStorageIssue(error.message || 'Could not read saved offline fuel entries.')
+    } finally {
+      queueLock.current = false
+      setSyncingQueue(false)
+    }
+  }
+
+  const transmitQueuedFuel = async (queued: OfflineFuelEntry, confirmDuplicate = false) => {
+    if (!user?.id) {
+      toast.error('Sign in to sync this saved fuel entry.')
+      return
+    }
+    if (typeof navigator === 'undefined' || !navigator.onLine) {
+      toast.error('No internet connection. The fuel entry is still saved on this device.')
+      return
+    }
+    if (queueLock.current) return
+    queueLock.current = true
+    setSendingQueueId(queued.id)
+    try {
+      await api('/api/fuel', {
+        method: 'POST',
+        body: JSON.stringify({ ...queued.payload, ...(confirmDuplicate ? { confirmDuplicate: true } : {}) }),
+      })
+      await removeOfflineFuelEntry(queued.id)
+      await refreshQueuedFuel()
+      toast.success(`Fuel entry synced · ${fmtCurrency(Number(queued.payload.totalCost))}`)
+      load()
+    } catch (error: any) {
+      const needsReview = Boolean(error.status && error.status >= 400 && error.status < 500)
+      await saveOfflineFuelEntry({
+        ...queued,
+        status: needsReview ? 'needs-review' : 'pending',
+        message: error.body?.error || error.message || 'Waiting for a stable connection. The entry remains saved.',
+        duplicateConfirmationRequired: Boolean(error.body?.duplicateConfirmationRequired),
+      })
+      await refreshQueuedFuel()
+      toast.error(needsReview ? 'Review this saved entry before it can sync.' : 'Could not sync yet. The entry remains saved on this device.')
+    } finally {
+      queueLock.current = false
+      setSendingQueueId('')
+    }
+  }
+
+  const discardQueuedFuel = async (queued: OfflineFuelEntry) => {
+    if (!window.confirm('Delete this unsynced fuel entry from this device?')) return
+    try {
+      await removeOfflineFuelEntry(queued.id)
+      await refreshQueuedFuel()
+      toast.success('Saved offline entry deleted')
+    } catch (error: any) {
+      toast.error(error.message || 'Could not delete the saved entry')
+    }
+  }
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return
+    const updateNetwork = () => setIsOnline(navigator.onLine)
+    updateNetwork()
+    void refreshQueuedFuel()
+    void syncQueuedFuel()
+    window.addEventListener('online', updateNetwork)
+    window.addEventListener('offline', updateNetwork)
+    window.addEventListener('online', syncQueuedFuel)
+    window.addEventListener('focus', syncQueuedFuel)
+    const retryTimer = window.setInterval(syncQueuedFuel, 30000)
+    return () => {
+      window.removeEventListener('online', updateNetwork)
+      window.removeEventListener('offline', updateNetwork)
+      window.removeEventListener('online', syncQueuedFuel)
+      window.removeEventListener('focus', syncQueuedFuel)
+      window.clearInterval(retryTimer)
+    }
+  }, [user?.id])
 
   const fuelCalc = (() => {
     const enteredLiters = parseFloat(fuelForm.liters) || 0
@@ -182,20 +321,44 @@ export function DriverQuickView() {
   }
 
   const submitFuel = async () => {
+    if (!user?.id) {
+      toast.error('Sign in before saving a fuel entry.')
+      return
+    }
     if (!fuelForm.vehicleId || !fuelForm.odometer || !fuelForm.pricePerLiter || !fuelCalc.total || !fuelCalc.liters) {
       toast.error('Enter the odometer, price per liter, and total cost')
       return
     }
+    const clientRequestId = createFuelRequestId()
+    const queued: OfflineFuelEntry = {
+      id: clientRequestId,
+      userId: user.id,
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+      payload: {
+        ...fuelForm,
+        liters: fuelCalc.liters,
+        totalCost: fuelCalc.total,
+        userId: user.id,
+        clientRequestId,
+      },
+    }
     try {
-      const created = await createFuelEntryWithConfirmation({ ...fuelForm, liters: fuelCalc.liters, totalCost: fuelCalc.total, userId: user?.id })
-      if (!created) return
-      toast.success(`Fuel logged · ${fmtCurrency(fuelCalc.total)}`)
+      await saveOfflineFuelEntry(queued)
+      await refreshQueuedFuel()
       setFuelForm((current: any) => ({ ...current, odometer: '', liters: '', pricePerLiter: '', totalCost: '', fuelStation: '', invoiceNumber: '', notes: '', receiptImage: '', paymentMethod: 'CASH' }))
       setReceiptName('')
       setScanNotes([])
       setScanSummary(null)
-      load()
-    } catch (e: any) { toast.error(e.message) }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        await transmitQueuedFuel(queued)
+      } else {
+        toast.success('Fuel entry saved on this device. It will sync when internet returns.')
+      }
+    } catch (error: any) {
+      toast.error(error.message || 'Could not save this entry for offline sync.')
+    }
   }
 
   const submitTrip = async () => {
@@ -226,6 +389,59 @@ export function DriverQuickView() {
           </div>
         </CardContent>
       </Card>
+
+      {(queuedFuel.length > 0 || storageIssue) && (
+        <Card className="border-amber-200 dark:border-amber-900">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  {isOnline ? <Wifi className="size-4 text-emerald-600" /> : <WifiOff className="size-4 text-amber-600" />}
+                  Offline fuel entries
+                  {queuedFuel.length > 0 && <Badge variant="secondary">{queuedFuel.length} waiting</Badge>}
+                </CardTitle>
+                <CardDescription>
+                  {isOnline ? 'Saved entries sync automatically while this app is open.' : 'No connection. Entries stay saved on this device until internet returns.'}
+                </CardDescription>
+              </div>
+              {queuedFuel.some(entry => entry.status === 'pending') && (
+                <Button type="button" variant="outline" size="sm" onClick={syncQueuedFuel} disabled={!isOnline || syncingQueue}>
+                  <RefreshCw className={`mr-2 size-4 ${syncingQueue ? 'animate-spin' : ''}`} />
+                  {syncingQueue ? 'Syncing…' : 'Sync now'}
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {storageIssue && <div className="flex items-center gap-2 text-sm text-rose-600"><AlertCircle className="size-4" />{storageIssue}</div>}
+            {queuedFuel.map(entry => (
+              <div key={entry.id} className="flex flex-col gap-2 rounded-md border bg-background p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <span>{entry.payload.date ? fmtDate(String(entry.payload.date)) : 'Fuel entry'}</span>
+                    <span>·</span>
+                    <span>{fmtCurrency(Number(entry.payload.totalCost))}</span>
+                    <Badge variant={entry.status === 'needs-review' ? 'destructive' : 'outline'}>
+                      {entry.status === 'needs-review' ? 'Needs review' : 'Pending'}
+                    </Badge>
+                  </div>
+                  {entry.message && <div className="mt-1 text-xs text-muted-foreground">{entry.message}</div>}
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {entry.status === 'needs-review' && (
+                    <Button type="button" size="sm" variant="outline" disabled={!isOnline || Boolean(sendingQueueId)} onClick={() => transmitQueuedFuel(entry, entry.duplicateConfirmationRequired)}>
+                      {entry.duplicateConfirmationRequired ? 'Confirm duplicate' : 'Retry'}
+                    </Button>
+                  )}
+                  <Button type="button" size="sm" variant="ghost" disabled={Boolean(sendingQueueId)} onClick={() => discardQueuedFuel(entry)} aria-label="Delete saved offline fuel entry">
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Tab toggle */}
       <div className="flex gap-2 p-1 bg-muted rounded-lg w-fit">
