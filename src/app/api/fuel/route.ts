@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   const paymentMethod = searchParams.get('paymentMethod')
   const from = searchParams.get('from')
   const to = searchParams.get('to')
+  const query = searchParams.get('q')?.trim()
   const requestedLimit = Number(searchParams.get('limit') || 100)
   const limit = Math.min(500, Math.max(1, Number.isFinite(requestedLimit) ? Math.floor(requestedLimit) : 100))
   const requestedOffset = Number(searchParams.get('offset') || 0)
@@ -37,20 +38,39 @@ export async function GET(req: NextRequest) {
       where.date.lte = endDate
     }
   }
+  if (query) {
+    where.OR = [
+      { vehicle: { is: { vehicleNumber: { contains: query, mode: 'insensitive' } } } },
+      { driver: { is: { name: { contains: query, mode: 'insensitive' } } } },
+      { fuelStation: { contains: query, mode: 'insensitive' } },
+      { invoiceNumber: { contains: query, mode: 'insensitive' } },
+    ]
+  }
 
-  const entries = await db.fuelEntry.findMany({
-    where,
-    select: {
-      id: true, date: true, vehicleId: true, driverId: true, odometer: true,
-      previousOdometer: true, distance: true, liters: true, pricePerLiter: true,
-      totalCost: true, fuelStation: true, invoiceNumber: true, paymentMethod: true,
-      notes: true, kmPerLiter: true, costPerKm: true,
-      vehicle: { select: { vehicleNumber: true } }, driver: { select: { name: true } },
-    },
-    orderBy: { date: 'desc' },
-    take: limit + 1,
-    skip,
-  })
+  const measuredWhere = { ...where, distance: { gt: 0 }, liters: { gt: 0 } }
+  const [entries, totals, measured] = await Promise.all([
+    db.fuelEntry.findMany({
+      where,
+      select: {
+        id: true, date: true, vehicleId: true, driverId: true, odometer: true,
+        previousOdometer: true, distance: true, liters: true, pricePerLiter: true,
+        totalCost: true, fuelStation: true, invoiceNumber: true, paymentMethod: true,
+        notes: true, kmPerLiter: true, costPerKm: true,
+        vehicle: { select: { vehicleNumber: true } }, driver: { select: { name: true } },
+      },
+      orderBy: { date: 'desc' },
+      take: limit + 1,
+      skip,
+    }),
+    db.fuelEntry.aggregate({
+      where,
+      _sum: { totalCost: true, liters: true, distance: true },
+    }),
+    db.fuelEntry.aggregate({
+      where: measuredWhere,
+      _sum: { distance: true, liters: true },
+    }),
+  ])
   const hasMore = entries.length > limit
   const page = entries.slice(0, limit)
   const receiptRows = page.length
@@ -60,7 +80,18 @@ export async function GET(req: NextRequest) {
       `)
     : []
   const receiptIds = new Set(receiptRows.map(row => row.id))
-  return NextResponse.json({ entries: page.map(entry => ({ ...entry, hasReceipt: receiptIds.has(entry.id) })), hasMore, offset: skip, limit })
+  const measuredDistance = measured._sum.distance || 0
+  const measuredLiters = measured._sum.liters || 0
+  return NextResponse.json({
+    entries: page.map(entry => ({ ...entry, hasReceipt: receiptIds.has(entry.id) })),
+    summary: {
+      totalCost: totals._sum.totalCost || 0,
+      totalLiters: totals._sum.liters || 0,
+      totalDistance: totals._sum.distance || 0,
+      avgKmL: measuredLiters > 0 ? measuredDistance / measuredLiters : 0,
+    },
+    hasMore, offset: skip, limit,
+  })
 }
 
 export async function POST(req: NextRequest) {
