@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { api, fmtCurrency, fmtNumber, fmtDate } from '@/lib/fleet'
+import { api, createFuelEntryWithConfirmation, fmtCurrency, fmtNumber, fmtDate } from '@/lib/fleet'
 import { useAuth } from '@/lib/store'
 import { listOfflineFuelEntries, removeOfflineFuelEntry, saveOfflineFuelEntry, type OfflineFuelEntry } from '@/lib/offline-fuel-queue'
 import { Zap, Fuel, Route, Gauge, CheckCircle2, TrendingUp, History, ScanLine, Upload, Sparkles, Loader2, RefreshCw, Trash2, WifiOff, Wifi, AlertCircle } from 'lucide-react'
@@ -315,6 +315,13 @@ export function DriverQuickView() {
     }
   }
 
+  const clearFuelDraft = () => {
+    setFuelForm((current: any) => ({ ...current, odometer: '', liters: '', pricePerLiter: '', totalCost: '', fuelStation: '', invoiceNumber: '', notes: '', receiptImage: '', paymentMethod: 'CASH' }))
+    setReceiptName('')
+    setScanNotes([])
+    setScanSummary(null)
+  }
+
   const submitFuel = async () => {
     if (!user?.id) {
       toast.error('Sign in before saving a fuel entry.')
@@ -340,19 +347,30 @@ export function DriverQuickView() {
     }
     try {
       await saveOfflineFuelEntry(queued)
-      await refreshQueuedFuel()
-      setFuelForm((current: any) => ({ ...current, odometer: '', liters: '', pricePerLiter: '', totalCost: '', fuelStation: '', invoiceNumber: '', notes: '', receiptImage: '', paymentMethod: 'CASH' }))
-      setReceiptName('')
-      setScanNotes([])
-      setScanSummary(null)
-
+    } catch (storageError: any) {
       if (typeof navigator !== 'undefined' && navigator.onLine) {
-        await transmitQueuedFuel(queued)
-      } else {
-        toast.success('Fuel entry saved on this device. It will sync when internet returns.')
+        try {
+          const created = await createFuelEntryWithConfirmation(queued.payload as Record<string, any>)
+          if (!created) return
+          toast.success(`Fuel logged · ${fmtCurrency(fuelCalc.total)}`)
+          clearFuelDraft()
+          load()
+          return
+        } catch (error: any) {
+          toast.error(error.message || 'Could not save the fuel entry.')
+          return
+        }
       }
-    } catch (error: any) {
-      toast.error(error.message || 'Could not save this entry for offline sync.')
+      toast.error(storageError.message || 'Could not save this entry for offline sync.')
+      return
+    }
+
+    await refreshQueuedFuel()
+    clearFuelDraft()
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      await transmitQueuedFuel(queued)
+    } else {
+      toast.success('Fuel entry saved on this device. It will sync when internet returns.')
     }
   }
 
