@@ -5,6 +5,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { api, fmtCurrency, fmtNumber, fmtDate, VEHICLE_STATUS_COLORS } from '@/lib/fleet'
 import { useAuth } from '@/lib/store'
 import { Fuel, TrendingUp, TrendingDown, Car, Route, Wrench, Wallet, Gauge, Trophy, AlertCircle, ArrowUp, ArrowDown, Calendar } from 'lucide-react'
@@ -41,6 +43,17 @@ interface AnalyticsData {
 
 const CHART_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16']
 
+function getCurrentMonthRange() {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = now.getMonth()
+  const dateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return {
+    from: dateValue(new Date(year, month, 1)),
+    to: dateValue(new Date(year, month + 1, 0)),
+  }
+}
+
 export function DashboardView() {
   const { user } = useAuth()
   const canViewAnalytics = user?.role === 'ADMIN' || user?.role === 'MANAGER'
@@ -49,6 +62,9 @@ export function DashboardView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [comparisonDraft, setComparisonDraft] = useState(getCurrentMonthRange)
+  const [comparisonRange, setComparisonRange] = useState(getCurrentMonthRange)
+  const [comparisonDateError, setComparisonDateError] = useState('')
 
   useEffect(() => {
     let active = true
@@ -57,7 +73,11 @@ export function DashboardView() {
 
     const loadDashboard = async () => {
       try {
-        const dashboard = await api('/api/dashboard')
+        const comparisonParams = new URLSearchParams({
+          comparisonFrom: comparisonRange.from,
+          comparisonTo: comparisonRange.to,
+        })
+        const dashboard = await api(`/api/dashboard?${comparisonParams.toString()}`)
         if (!active) return
         setData(dashboard)
 
@@ -85,7 +105,7 @@ export function DashboardView() {
 
     void loadDashboard()
     return () => { active = false }
-  }, [canViewAnalytics, reloadKey])
+  }, [canViewAnalytics, reloadKey, comparisonRange])
 
   if (loading) {
     return <DashboardSkeleton />
@@ -99,6 +119,26 @@ export function DashboardView() {
         <Button className="mt-4" onClick={() => setReloadKey(key => key + 1)}>Try again</Button>
       </div>
     )
+  }
+
+  const applyComparisonRange = () => {
+    if (!comparisonDraft.from || !comparisonDraft.to) {
+      setComparisonDateError('Choose both a start and end date.')
+      return
+    }
+    if (comparisonDraft.from > comparisonDraft.to) {
+      setComparisonDateError('The start date must be on or before the end date.')
+      return
+    }
+    setComparisonDateError('')
+    setComparisonRange({ ...comparisonDraft })
+  }
+
+  const resetComparisonRange = () => {
+    const currentMonth = getCurrentMonthRange()
+    setComparisonDraft(currentMonth)
+    setComparisonRange(currentMonth)
+    setComparisonDateError('')
   }
 
   const k = data.kpis
@@ -177,12 +217,47 @@ export function DashboardView() {
 
       {/* Vehicle comparison table */}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Vehicle Performance Comparison</CardTitle>
-          <CardDescription>
-            <Calendar className="size-3 inline mr-1" />
-            Current month · Identifies which van is most fuel-efficient and which has the highest operating cost
-          </CardDescription>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1">
+            <CardTitle className="text-base">Vehicle Performance Comparison</CardTitle>
+            <CardDescription>
+              <Calendar className="size-3 inline mr-1" />
+              {fmtDate(comparisonRange.from)} – {fmtDate(comparisonRange.to)} · Efficiency and operating cost for this period
+            </CardDescription>
+          </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="space-y-1">
+              <Label htmlFor="comparison-from" className="text-xs">From</Label>
+              <Input
+                id="comparison-from"
+                type="date"
+                value={comparisonDraft.from}
+                onChange={event => setComparisonDraft(range => ({ ...range, from: event.target.value }))}
+                className="h-9 w-full sm:w-36"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="comparison-to" className="text-xs">To</Label>
+              <Input
+                id="comparison-to"
+                type="date"
+                value={comparisonDraft.to}
+                onChange={event => setComparisonDraft(range => ({ ...range, to: event.target.value }))}
+                className="h-9 w-full sm:w-36"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" className="h-9" onClick={applyComparisonRange}>Apply</Button>
+              <Button type="button" size="sm" variant="outline" className="h-9" onClick={resetComparisonRange}>This month</Button>
+            </div>
+            </div>
+            {comparisonDateError && (
+              <p role="alert" className="text-xs text-destructive">
+                {comparisonDateError}
+              </p>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto">
@@ -191,7 +266,7 @@ export function DashboardView() {
                 <TableRow>
                   <TableHead>Vehicle</TableHead>
                   <TableHead>Driver</TableHead>
-                  <TableHead className="text-right">Monthly KM</TableHead>
+                  <TableHead className="text-right">Distance (km)</TableHead>
                   <TableHead className="text-right">Fuel (L)</TableHead>
                   <TableHead className="text-right">Fuel Cost</TableHead>
                   <TableHead className="text-right">Maint. Cost</TableHead>
