@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
   const historyStart = selectedStart < annualStart ? selectedStart : annualStart
   const historyEndExclusive = periodEnd
 
-  const isInSelectedPeriod = (date: Date) => isInSelectedPeriod(date) && date < selectedEndExclusive
+  const isInSelectedPeriod = (date: Date) => date >= selectedStart && date < selectedEndExclusive
 
   const [fuelEntries, trips, maintenance, vehicles, drivers, budgetSetting] = await Promise.all([
     db.fuelEntry.findMany({ where: { deletedAt: null, date: { gte: historyStart, lt: historyEndExclusive } }, select: { date: true, vehicleId: true, driverId: true, totalCost: true, liters: true, pricePerLiter: true, distance: true, kmPerLiter: true, fuelStation: true } }),
