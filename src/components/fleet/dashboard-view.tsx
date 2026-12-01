@@ -225,7 +225,8 @@ export function DashboardView() {
               {fmtDate(comparisonRange.from)} – {fmtDate(comparisonRange.to)} · Efficiency and operating cost for this period
             </CardDescription>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="space-y-1">
               <Label htmlFor="comparison-from" className="text-xs">From</Label>
               <Input
@@ -250,12 +251,13 @@ export function DashboardView() {
               <Button type="button" size="sm" className="h-9" onClick={applyComparisonRange}>Apply</Button>
               <Button type="button" size="sm" variant="outline" className="h-9" onClick={resetComparisonRange}>This month</Button>
             </div>
+            </div>
+            {comparisonDateError && (
+              <p role="alert" className="text-xs text-destructive">
+                {comparisonDateError}
+              </p>
+            )}
           </div>
-          {comparisonDateError && (
-            <p role="alert" className="text-xs text-destructive sm:absolute sm:right-5 sm:top-[5.5rem]">
-              {comparisonDateError}
-            </p>
-          )}
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto">
