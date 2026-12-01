@@ -9,6 +9,11 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const fromStr = searchParams.get('from')
   const toStr = searchParams.get('to')
+  const comparisonFromStr = searchParams.get('comparisonFrom')
+  const comparisonToStr = searchParams.get('comparisonTo')
+  if ((comparisonFromStr == null) !== (comparisonToStr == null)) {
+    return NextResponse.json({ error: 'Choose both comparison start and end dates' }, { status: 400 })
+  }
 
   // Default to current month
   const now = new Date()
@@ -16,6 +21,15 @@ export async function GET(req: NextRequest) {
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
   const from = fromStr ? new Date(fromStr) : monthStart
   const to = toStr ? new Date(toStr) : monthEnd
+  const comparisonFrom = comparisonFromStr ? new Date(`${comparisonFromStr}T00:00:00.000Z`) : from
+  const comparisonTo = comparisonToStr ? new Date(`${comparisonToStr}T23:59:59.999Z`) : to
+  if (
+    Number.isNaN(comparisonFrom.getTime()) ||
+    Number.isNaN(comparisonTo.getTime()) ||
+    comparisonFrom > comparisonTo
+  ) {
+    return NextResponse.json({ error: 'Choose a valid comparison date range' }, { status: 400 })
+  }
 
   const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0)
   const endOfToday = new Date(); endOfToday.setHours(23, 59, 59, 999)
@@ -56,6 +70,28 @@ export async function GET(req: NextRequest) {
     }),
   ])
 
+  let comparisonFuelEntries = fuelEntries
+  let comparisonTrips = trips
+  let comparisonMaintenance = maintenance
+  if (comparisonFrom.getTime() !== from.getTime() || comparisonTo.getTime() !== to.getTime()) {
+    [comparisonFuelEntries, comparisonTrips, comparisonMaintenance] = await Promise.all([
+      db.fuelEntry.findMany({
+        where: { ...fuelTripScope, date: { gte: comparisonFrom, lte: comparisonTo } },
+        select: { vehicleId: true, totalCost: true, liters: true, distance: true },
+      }),
+      db.trip.findMany({
+        where: { ...fuelTripScope, date: { gte: comparisonFrom, lte: comparisonTo } },
+        select: { vehicleId: true, distance: true },
+      }),
+      user.role === 'DRIVER'
+        ? Promise.resolve([] as Array<{ vehicleId: string; amount: number }>)
+        : db.maintenance.findMany({
+            where: { ...recordScope, date: { gte: comparisonFrom, lte: comparisonTo } },
+            select: { vehicleId: true, amount: true },
+          }),
+    ])
+  }
+
   const totalVehicles = vehicles.length
   const runningVehicles = vehicles.filter(v => v.status === 'ACTIVE').length
   const inServiceVehicles = vehicles.filter(v => v.status === 'IN_SERVICE').length
@@ -78,7 +114,7 @@ export async function GET(req: NextRequest) {
 
   // Per-vehicle stats for the comparison table
   const byVehicle = new Map(vehicles.map(vehicle => [vehicle.id, { km: 0, liters: 0, fuelCost: 0, maintenanceCost: 0, fuelDistance: 0, measuredLiters: 0 }]))
-  for (const fuel of fuelEntries) {
+  for (const fuel of comparisonFuelEntries) {
     const stats = byVehicle.get(fuel.vehicleId)
     if (!stats) continue
     stats.liters += fuel.liters || 0
@@ -88,8 +124,8 @@ export async function GET(req: NextRequest) {
       stats.measuredLiters += fuel.liters
     }
   }
-  for (const trip of trips) { const stats = byVehicle.get(trip.vehicleId); if (stats) stats.km += trip.distance || 0 }
-  for (const item of maintenance) { const stats = byVehicle.get(item.vehicleId); if (stats) stats.maintenanceCost += item.amount || 0 }
+  for (const trip of comparisonTrips) { const stats = byVehicle.get(trip.vehicleId); if (stats) stats.km += trip.distance || 0 }
+  for (const item of comparisonMaintenance) { const stats = byVehicle.get(item.vehicleId); if (stats) stats.maintenanceCost += item.amount || 0 }
 
   const perVehicle = vehicles.map((v) => {
     const stats = byVehicle.get(v.id)!
