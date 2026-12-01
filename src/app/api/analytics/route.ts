@@ -9,15 +9,42 @@ export async function GET(req: NextRequest) {
   const user = await getRequestUser(req)
   if (!user) return unauthorizedResponse()
   if (!canReadFleetInsights(user.role)) return forbiddenResponse()
-  const requestedMonths = Number(new URL(req.url).searchParams.get('months') || 6)
+  const searchParams = new URL(req.url).searchParams
+  const hasCustomRange = searchParams.has('from') || searchParams.has('to')
+  const requestedMonths = Number(searchParams.get('months') || 6)
   const months = Math.min(12, Math.max(1, Number.isFinite(requestedMonths) ? requestedMonths : 6))
   const now = new Date()
-  const selectedStart = new Date(now.getFullYear(), now.getMonth() - months + 1, 1)
   const annualStart = new Date(now.getFullYear(), now.getMonth() - 11, 1)
+  const fromValue = searchParams.get('from')
+  const toValue = searchParams.get('to')
+  const parseDate = (value: string | null) => {
+    if (!value || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return null
+    const parsed = new Date(`${value}T00:00:00.000Z`)
+    return parsed.toISOString().slice(0, 10) === value ? parsed : null
+  }
+
+  if (hasCustomRange && (!fromValue || !toValue || !parseDate(fromValue) || !parseDate(toValue))) {
+    return NextResponse.json({ error: 'Choose a valid start and end date.' }, { status: 400 })
+  }
+
+  const customStart = hasCustomRange ? parseDate(fromValue) : null
+  const customEnd = hasCustomRange ? parseDate(toValue) : null
+  if (customStart && customEnd && customStart > customEnd) {
+    return NextResponse.json({ error: 'The start date must be on or before the end date.' }, { status: 400 })
+  }
+
+  const selectedStart = customStart || new Date(now.getFullYear(), now.getMonth() - months + 1, 1)
+  const selectedEndExclusive = customEnd
+    ? new Date(Date.UTC(customEnd.getUTCFullYear(), customEnd.getUTCMonth(), customEnd.getUTCDate() + 1))
+    : new Date(now.getFullYear(), now.getMonth() + 1, 1)
+  const periodEnd = selectedEndExclusive > now ? selectedEndExclusive : now
   const historyStart = selectedStart < annualStart ? selectedStart : annualStart
+  const historyEndExclusive = periodEnd
+
+  const isInSelectedPeriod = (date: Date) => date >= selectedStart && date < selectedEndExclusive
 
   const [fuelEntries, trips, maintenance, vehicles, drivers, budgetSetting] = await Promise.all([
-    db.fuelEntry.findMany({ where: { deletedAt: null, date: { gte: historyStart } }, select: { date: true, vehicleId: true, driverId: true, totalCost: true, liters: true, pricePerLiter: true, distance: true, kmPerLiter: true, fuelStation: true } }),
+    db.fuelEntry.findMany({ where: { deletedAt: null, date: { gte: historyStart, lt: historyEndExclusive } }, select: { date: true, vehicleId: true, driverId: true, totalCost: true, liters: true, pricePerLiter: true, distance: true, kmPerLiter: true, fuelStation: true } }),
     db.trip.findMany({ where: { deletedAt: null, date: { gte: historyStart } }, select: { date: true, vehicleId: true, driverId: true, distance: true } }),
     db.maintenance.findMany({ where: { deletedAt: null, date: { gte: historyStart } }, select: { date: true, vehicleId: true, amount: true, expenseType: true } }),
     db.vehicle.findMany({ where: { deletedAt: null }, select: { id: true, vehicleNumber: true, vehicleName: true }, orderBy: { vehicleNumber: 'asc' } }),
@@ -57,13 +84,16 @@ export async function GET(req: NextRequest) {
   const monthlyData: any[] = []
   const monthlyVehicleCosts: any[] = []
   const fuelPriceHistory: any[] = []
-  for (let i = months - 1; i >= 0; i--) {
-    const mStart = new Date(now.getFullYear(), now.getMonth() - i, 1)
+  const firstMonth = new Date(selectedStart.getFullYear(), selectedStart.getMonth(), 1)
+  const lastSelectedDate = new Date(selectedEndExclusive.getTime() - 1)
+  const monthCount = (lastSelectedDate.getFullYear() - firstMonth.getFullYear()) * 12 + lastSelectedDate.getMonth() - firstMonth.getMonth() + 1
+  for (let i = 0; i < monthCount; i++) {
+    const mStart = new Date(firstMonth.getFullYear(), firstMonth.getMonth() + i, 1)
     const label = mStart.toLocaleString('en', { month: 'short' })
     const key = monthKey(mStart)
-    const mFuel = fuelByMonth.get(key) || []
-    const mTrips = tripsByMonth.get(key) || []
-    const mMaint = maintenanceByMonth.get(key) || []
+    const mFuel = (fuelByMonth.get(key) || []).filter(f => isInSelectedPeriod(f.date))
+    const mTrips = (tripsByMonth.get(key) || []).filter(t => isInSelectedPeriod(t.date))
+    const mMaint = (maintenanceByMonth.get(key) || []).filter(m => isInSelectedPeriod(m.date))
     const totalFuelCost = mFuel.reduce((s, f) => s + f.totalCost, 0)
     const totalKm = mTrips.reduce((s, t) => s + t.distance, 0)
     const totalMaintCost = mMaint.reduce((s, m) => s + m.amount, 0)
@@ -90,18 +120,18 @@ export async function GET(req: NextRequest) {
     const vFuel = fuelByVehicle.get(v.id) || []
     const vTrips = tripsByVehicle.get(v.id) || []
     const vMaint = maintenanceByVehicle.get(v.id) || []
-    const periodFuel = vFuel.filter(f => f.date >= selectedStart)
-    const periodMaintenance = vMaint.filter(m => m.date >= selectedStart)
+    const periodFuel = vFuel.filter(f => isInSelectedPeriod(f.date))
+    const periodMaintenance = vMaint.filter(m => isInSelectedPeriod(m.date))
     const fuelCost = periodFuel.reduce((s, f) => s + f.totalCost, 0)
-    const km = vTrips.filter(t => t.date >= selectedStart).reduce((s, t) => s + t.distance, 0)
+    const km = vTrips.filter(t => isInSelectedPeriod(t.date)).reduce((s, t) => s + t.distance, 0)
     const maintenanceCost = periodMaintenance.filter(m => !['REPAIRS', 'UNEXPECTED', 'INSURANCE', 'REGISTRATION'].includes(m.expenseType)).reduce((s, m) => s + m.amount, 0)
     const repairCost = periodMaintenance.filter(m => ['REPAIRS', 'UNEXPECTED'].includes(m.expenseType)).reduce((s, m) => s + m.amount, 0)
     const insuranceCost = periodMaintenance.filter(m => m.expenseType === 'INSURANCE').reduce((s, m) => s + m.amount, 0)
     const registrationCost = periodMaintenance.filter(m => m.expenseType === 'REGISTRATION').reduce((s, m) => s + m.amount, 0)
     const totalCost = fuelCost + maintenanceCost + repairCost + insuranceCost + registrationCost
-    const annualFuel = vFuel.reduce((s, f) => s + f.totalCost, 0)
-    const annualMaintenance = vMaint.reduce((s, m) => s + m.amount, 0)
-    const annualKm = vTrips.reduce((s, t) => s + t.distance, 0)
+    const annualFuel = vFuel.filter(f => f.date >= annualStart).reduce((s, f) => s + f.totalCost, 0)
+    const annualMaintenance = vMaint.filter(m => m.date >= annualStart).reduce((s, m) => s + m.amount, 0)
+    const annualKm = vTrips.filter(t => t.date >= annualStart).reduce((s, t) => s + t.distance, 0)
     const validFuel = periodFuel.filter(f => f.distance && f.distance > 0 && f.liters > 0)
     const measuredDistance = validFuel.reduce((sum, f) => sum + (f.distance || 0), 0)
     const measuredLiters = validFuel.reduce((sum, f) => sum + f.liters, 0)
@@ -117,7 +147,7 @@ export async function GET(req: NextRequest) {
   })
 
   const driverComparison = drivers.map(d => {
-    const dFuel = (fuelByDriver.get(d.id) || []).filter(f => f.date >= selectedStart)
+    const dFuel = (fuelByDriver.get(d.id) || []).filter(f => isInSelectedPeriod(f.date))
     const dTrips = (tripsByDriver.get(d.id) || []).filter(t => t.date >= selectedStart)
     const validFuel = dFuel.filter(f => f.distance && f.distance > 0 && f.liters > 0)
     const measuredDistance = validFuel.reduce((sum, f) => sum + (f.distance || 0), 0)
@@ -129,7 +159,7 @@ export async function GET(req: NextRequest) {
   const stationMap = new Map<string, number>()
   for (const f of fuelEntries.filter(f => f.date >= selectedStart)) stationMap.set(f.fuelStation || 'Unknown', (stationMap.get(f.fuelStation || 'Unknown') || 0) + f.totalCost)
   const maintenanceTypeMap = new Map<string, number>()
-  for (const m of maintenance.filter(m => m.date >= selectedStart)) maintenanceTypeMap.set(m.expenseType, (maintenanceTypeMap.get(m.expenseType) || 0) + m.amount)
+  for (const m of maintenance.filter(m => isInSelectedPeriod(m.date))) maintenanceTypeMap.set(m.expenseType, (maintenanceTypeMap.get(m.expenseType) || 0) + m.amount)
   const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
   const monthlyFuelSpend = fuelEntries.filter(f => f.date >= thisMonthStart).reduce((s, f) => s + f.totalCost, 0)
 
