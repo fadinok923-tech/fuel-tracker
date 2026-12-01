@@ -18,9 +18,11 @@ export async function GET(req: NextRequest) {
   const fromValue = searchParams.get('from')
   const toValue = searchParams.get('to')
   const parseDate = (value: string | null) => {
-    if (!value || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return null
+    if (!value || value.length !== 10 || value[4] !== '-' || value[7] !== '-') return null
+    const parts = [value.slice(0, 4), value.slice(5, 7), value.slice(8, 10)]
+    if (parts.some(part => !/^[0-9]+$/.test(part))) return null
     const parsed = new Date(`${value}T00:00:00.000Z`)
-    return parsed.toISOString().slice(0, 10) === value ? parsed : null
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? parsed : null
   }
 
   if (hasCustomRange && (!fromValue || !toValue || !parseDate(fromValue) || !parseDate(toValue))) {
@@ -32,6 +34,10 @@ export async function GET(req: NextRequest) {
   if (customStart && customEnd && customStart > customEnd) {
     return NextResponse.json({ error: 'The start date must be on or before the end date.' }, { status: 400 })
   }
+  if (customStart && customEnd) {
+    const monthsInRange = (customEnd.getUTCFullYear() - customStart.getUTCFullYear()) * 12 + customEnd.getUTCMonth() - customStart.getUTCMonth() + 1
+    if (monthsInRange > 120) return NextResponse.json({ error: 'Choose a date range of 10 years or less.' }, { status: 400 })
+  }
 
   const selectedStart = customStart || new Date(now.getFullYear(), now.getMonth() - months + 1, 1)
   const selectedEndExclusive = customEnd
@@ -41,12 +47,12 @@ export async function GET(req: NextRequest) {
   const historyStart = selectedStart < annualStart ? selectedStart : annualStart
   const historyEndExclusive = periodEnd
 
-  const isInSelectedPeriod = (date: Date) => date >= selectedStart && date < selectedEndExclusive
+  const isInSelectedPeriod = (date: Date) => isInSelectedPeriod(date) && date < selectedEndExclusive
 
   const [fuelEntries, trips, maintenance, vehicles, drivers, budgetSetting] = await Promise.all([
     db.fuelEntry.findMany({ where: { deletedAt: null, date: { gte: historyStart, lt: historyEndExclusive } }, select: { date: true, vehicleId: true, driverId: true, totalCost: true, liters: true, pricePerLiter: true, distance: true, kmPerLiter: true, fuelStation: true } }),
-    db.trip.findMany({ where: { deletedAt: null, date: { gte: historyStart } }, select: { date: true, vehicleId: true, driverId: true, distance: true } }),
-    db.maintenance.findMany({ where: { deletedAt: null, date: { gte: historyStart } }, select: { date: true, vehicleId: true, amount: true, expenseType: true } }),
+    db.trip.findMany({ where: { deletedAt: null, date: { gte: historyStart, lt: historyEndExclusive } }, select: { date: true, vehicleId: true, driverId: true, distance: true } }),
+    db.maintenance.findMany({ where: { deletedAt: null, date: { gte: historyStart, lt: historyEndExclusive } }, select: { date: true, vehicleId: true, amount: true, expenseType: true } }),
     db.vehicle.findMany({ where: { deletedAt: null }, select: { id: true, vehicleNumber: true, vehicleName: true }, orderBy: { vehicleNumber: 'asc' } }),
     db.driver.findMany({ where: { deletedAt: null }, select: { id: true, name: true, assignedVehicle: { select: { vehicleNumber: true } } } }),
     db.setting.findUnique({ where: { key: `fuel-budget-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` } }),
@@ -129,9 +135,9 @@ export async function GET(req: NextRequest) {
     const insuranceCost = periodMaintenance.filter(m => m.expenseType === 'INSURANCE').reduce((s, m) => s + m.amount, 0)
     const registrationCost = periodMaintenance.filter(m => m.expenseType === 'REGISTRATION').reduce((s, m) => s + m.amount, 0)
     const totalCost = fuelCost + maintenanceCost + repairCost + insuranceCost + registrationCost
-    const annualFuel = vFuel.filter(f => f.date >= annualStart).reduce((s, f) => s + f.totalCost, 0)
-    const annualMaintenance = vMaint.filter(m => m.date >= annualStart).reduce((s, m) => s + m.amount, 0)
-    const annualKm = vTrips.filter(t => t.date >= annualStart).reduce((s, t) => s + t.distance, 0)
+    const annualFuel = vFuel.filter(f => f.date >= annualStart && f.date <= now).reduce((s, f) => s + f.totalCost, 0)
+    const annualMaintenance = vMaint.filter(m => m.date >= annualStart && m.date <= now).reduce((s, m) => s + m.amount, 0)
+    const annualKm = vTrips.filter(t => t.date >= annualStart && t.date <= now).reduce((s, t) => s + t.distance, 0)
     const validFuel = periodFuel.filter(f => f.distance && f.distance > 0 && f.liters > 0)
     const measuredDistance = validFuel.reduce((sum, f) => sum + (f.distance || 0), 0)
     const measuredLiters = validFuel.reduce((sum, f) => sum + f.liters, 0)
@@ -148,7 +154,7 @@ export async function GET(req: NextRequest) {
 
   const driverComparison = drivers.map(d => {
     const dFuel = (fuelByDriver.get(d.id) || []).filter(f => isInSelectedPeriod(f.date))
-    const dTrips = (tripsByDriver.get(d.id) || []).filter(t => t.date >= selectedStart)
+    const dTrips = (tripsByDriver.get(d.id) || []).filter(t => isInSelectedPeriod(t.date))
     const validFuel = dFuel.filter(f => f.distance && f.distance > 0 && f.liters > 0)
     const measuredDistance = validFuel.reduce((sum, f) => sum + (f.distance || 0), 0)
     const measuredLiters = validFuel.reduce((sum, f) => sum + f.liters, 0)
@@ -157,7 +163,7 @@ export async function GET(req: NextRequest) {
   })
 
   const stationMap = new Map<string, number>()
-  for (const f of fuelEntries.filter(f => f.date >= selectedStart)) stationMap.set(f.fuelStation || 'Unknown', (stationMap.get(f.fuelStation || 'Unknown') || 0) + f.totalCost)
+  for (const f of fuelEntries.filter(f => isInSelectedPeriod(f.date))) stationMap.set(f.fuelStation || 'Unknown', (stationMap.get(f.fuelStation || 'Unknown') || 0) + f.totalCost)
   const maintenanceTypeMap = new Map<string, number>()
   for (const m of maintenance.filter(m => isInSelectedPeriod(m.date))) maintenanceTypeMap.set(m.expenseType, (maintenanceTypeMap.get(m.expenseType) || 0) + m.amount)
   const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
