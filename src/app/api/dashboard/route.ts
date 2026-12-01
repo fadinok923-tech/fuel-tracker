@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
     [comparisonFuelEntries, comparisonTrips, comparisonMaintenance] = await Promise.all([
       db.fuelEntry.findMany({
         where: { ...fuelTripScope, date: { gte: comparisonFrom, lte: comparisonTo } },
-        select: { vehicleId: true, totalCost: true, liters: true, distance: true },
+        select: { vehicleId: true, totalCost: true, liters: true, distance: true, kmPerLiter: true },
       }),
       db.trip.findMany({
         where: { ...fuelTripScope, date: { gte: comparisonFrom, lte: comparisonTo } },
