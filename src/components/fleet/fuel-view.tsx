@@ -319,7 +319,7 @@ export function FuelView() {
                         <div>{fmtDate(e.date)}</div>
                         {showEntryTime && e.createdAt && (
                           <div className="mt-0.5 text-[10px] text-muted-foreground">
-                            Entered {new Date(e.createdAt).toLocaleTimeString('en-SA', { hour: '2-digit', minute: '2-digit' })}
+                            Entered {new Date(e.createdAt).toLocaleTimeString('en-SA', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh' })}
                           </div>
                         )}
                       </TableCell>
