@@ -128,9 +128,16 @@ export function AnalyticsView() {
     return () => { active = false }
   }, [months, customRange.from, customRange.to, reloadKey])
 
+  const customMonthCount = (() => {
+    const start = parseLocalDate(customDraft.from)
+    const end = parseLocalDate(customDraft.to)
+    return start && end ? (end.getFullYear() - start.getFullYear()) * 12 + end.getMonth() - start.getMonth() + 1 : 0
+  })()
   const customRangeError = customDraft.from > customDraft.to
     ? 'The start date must be on or before the end date.'
-    : ''
+    : customMonthCount > 120
+      ? 'Choose a date range of 10 years or less.'
+      : ''
 
   const analyticsUrl = () => {
     const query = months === 'custom'
