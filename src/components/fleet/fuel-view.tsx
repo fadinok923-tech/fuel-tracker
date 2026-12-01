@@ -24,6 +24,7 @@ export function FuelView() {
   const { searchQuery } = useUI()
   const canCreate = user ? PERMISSIONS[user.role].canEdit : false
   const canEdit = user?.role === 'ADMIN' || user?.role === 'MANAGER'
+  const showEntryTime = user?.role === 'ADMIN'
 
   const [entries, setEntries] = useState<any[]>([])
   const [summary, setSummary] = useState({ totalCost: 0, totalLiters: 0, totalDistance: 0, avgKmL: 0 })
@@ -314,7 +315,14 @@ export function FuelView() {
                 <TableBody>
                   {filtered.map(e => (
                     <TableRow key={e.id} className="hover:bg-muted/50">
-                      <TableCell className="text-sm whitespace-nowrap">{fmtDate(e.date)}</TableCell>
+                      <TableCell className="text-sm whitespace-nowrap">
+                        <div>{fmtDate(e.date)}</div>
+                        {showEntryTime && e.createdAt && (
+                          <div className="mt-0.5 text-[10px] text-muted-foreground">
+                            Entered {new Date(e.createdAt).toLocaleTimeString('en-SA', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh' })}
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell className="font-medium text-sm">{e.vehicle?.vehicleNumber}</TableCell>
                       <TableCell className="text-sm">{e.driver?.name || '—'}</TableCell>
                       <TableCell className="text-right font-mono text-xs">{fmtNumber(e.odometer)}</TableCell>
