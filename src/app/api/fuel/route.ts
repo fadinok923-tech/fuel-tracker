@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
     db.fuelEntry.findMany({
       where,
       select: {
-        id: true, date: true, vehicleId: true, driverId: true, odometer: true,
+        id: true, date: true, createdAt: true, vehicleId: true, driverId: true, odometer: true,
         previousOdometer: true, distance: true, liters: true, pricePerLiter: true,
         totalCost: true, fuelStation: true, invoiceNumber: true, paymentMethod: true,
         notes: true, kmPerLiter: true, costPerKm: true,
