@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Calendar as DateCalendar } from '@/components/ui/calendar'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Label } from '@/components/ui/label'
 import { api, fmtCurrency, fmtNumber, fmtDate, VEHICLE_STATUS_COLORS } from '@/lib/fleet'
 import { useAuth } from '@/lib/store'
@@ -42,6 +44,68 @@ interface AnalyticsData {
 }
 
 const CHART_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16']
+
+function parseLocalDate(value: string) {
+  if (!value) return undefined
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day, 12)
+}
+
+function formatLocalDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function ComparisonDatePicker({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const selected = parseLocalDate(value)
+
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-xs">{label}</Label>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            id={id}
+            type="button"
+            variant="outline"
+            aria-label={`${label} date: ${selected ? selected.toLocaleDateString() : 'not selected'}`}
+            aria-expanded={open}
+            className="h-9 w-full justify-start gap-2 px-3 text-left font-normal sm:w-36"
+          >
+            <Calendar className="size-4 text-muted-foreground" />
+            <span className="truncate">
+              {selected ? selected.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Select date'}
+            </span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto p-0">
+          <DateCalendar
+            mode="single"
+            selected={selected}
+            defaultMonth={selected}
+            onSelect={date => {
+              if (date) {
+                onChange(formatLocalDate(date))
+                setOpen(false)
+              }
+            }}
+            initialFocus
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
 
 function getCurrentMonthRange() {
   const now = new Date()
@@ -227,26 +291,18 @@ export function DashboardView() {
           </div>
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="space-y-1">
-              <Label htmlFor="comparison-from" className="text-xs">From</Label>
-              <Input
-                id="comparison-from"
-                type="date"
-                value={comparisonDraft.from}
-                onChange={event => setComparisonDraft(range => ({ ...range, from: event.target.value }))}
-                className="h-9 w-full sm:w-36"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="comparison-to" className="text-xs">To</Label>
-              <Input
-                id="comparison-to"
-                type="date"
-                value={comparisonDraft.to}
-                onChange={event => setComparisonDraft(range => ({ ...range, to: event.target.value }))}
-                className="h-9 w-full sm:w-36"
-              />
-            </div>
+            <ComparisonDatePicker
+              id="comparison-from"
+              label="From"
+              value={comparisonDraft.from}
+              onChange={value => setComparisonDraft(range => ({ ...range, from: value }))}
+            />
+            <ComparisonDatePicker
+              id="comparison-to"
+              label="To"
+              value={comparisonDraft.to}
+              onChange={value => setComparisonDraft(range => ({ ...range, to: value }))}
+            />
             <div className="flex gap-2">
               <Button type="button" size="sm" className="h-9" onClick={applyComparisonRange}>Apply</Button>
               <Button type="button" size="sm" variant="outline" className="h-9" onClick={resetComparisonRange}>This month</Button>
