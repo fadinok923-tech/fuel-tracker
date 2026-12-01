@@ -9,6 +9,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Calendar as DateCalendar } from '@/components/ui/calendar'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { CalendarDays } from 'lucide-react'
 import { toast } from 'sonner'
 import { LoadError } from './load-error'
 import {
@@ -17,6 +20,77 @@ import {
 } from 'recharts'
 
 const CHART_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16']
+
+function getCurrentMonthRange() {
+  const now = new Date()
+  const dateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return {
+    from: dateValue(new Date(now.getFullYear(), now.getMonth(), 1)),
+    to: dateValue(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+  }
+}
+
+function parseLocalDate(value: string) {
+  if (!value) return undefined
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day, 12)
+}
+
+function formatLocalDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function AnalyticsDatePicker({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const selected = parseLocalDate(value)
+
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-xs">{label}</Label>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            id={id}
+            type="button"
+            variant="outline"
+            aria-label={`${label} date: ${selected ? selected.toLocaleDateString() : 'not selected'}`}
+            aria-expanded={open}
+            className="h-9 w-full justify-start gap-2 px-3 text-left font-normal sm:w-40"
+          >
+            <CalendarDays className="size-4 text-muted-foreground" />
+            <span className="truncate">
+              {selected ? selected.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Select date'}
+            </span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto p-0">
+          <DateCalendar
+            mode="single"
+            selected={selected}
+            defaultMonth={selected}
+            onSelect={date => {
+              if (date) {
+                onChange(formatLocalDate(date))
+                setOpen(false)
+              }
+            }}
+            initialFocus
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
 
 interface Analytics {
   monthly: Array<{ month: string; year: number; fuelCost: number; maintenanceCost: number; km: number; avgKmL: number; fuelLiters: number }>
@@ -32,6 +106,8 @@ interface Analytics {
 export function AnalyticsView() {
   const [data, setData] = useState<Analytics | null>(null)
   const [months, setMonths] = useState('6')
+  const [customDraft, setCustomDraft] = useState(getCurrentMonthRange)
+  const [customRange, setCustomRange] = useState(getCurrentMonthRange)
   const [budget, setBudget] = useState('')
   const [savingBudget, setSavingBudget] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -42,18 +118,32 @@ export function AnalyticsView() {
     let active = true
     setLoading(true)
     setError('')
-    api(`/api/analytics?months=${months}`)
+    const query = months === 'custom'
+      ? new URLSearchParams({ from: customRange.from, to: customRange.to }).toString()
+      : new URLSearchParams({ months }).toString()
+    api(`/api/analytics?${query}`)
       .then((next: Analytics) => { if (active) { setData(next); setBudget(String(next.fuelBudget.amount || '')) } })
       .catch((e: any) => { if (active) setError(e.message || 'Could not load analytics.') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [months, reloadKey])
+  }, [months, customRange.from, customRange.to, reloadKey])
+
+  const customRangeError = customDraft.from > customDraft.to
+    ? 'The start date must be on or before the end date.'
+    : ''
+
+  const analyticsUrl = () => {
+    const query = months === 'custom'
+      ? new URLSearchParams({ from: customRange.from, to: customRange.to }).toString()
+      : new URLSearchParams({ months }).toString()
+    return `/api/analytics?${query}`
+  }
 
   const saveBudget = async () => {
     setSavingBudget(true)
     try {
       await api('/api/fuel-budget', { method: 'PUT', body: JSON.stringify({ amount: Number(budget) }) })
-      const next = await api(`/api/analytics?months=${months}`)
+      const next = await api(analyticsUrl())
       setData(next)
       toast.success('Monthly fuel budget saved')
     } catch (error: any) {
@@ -72,16 +162,27 @@ export function AnalyticsView() {
   return (
     <div className="space-y-6">
       {error && <LoadError message={error} onRetry={() => setReloadKey(key => key + 1)} />}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
         <div className="text-sm text-muted-foreground">Time range</div>
-        <Select value={months} onValueChange={setMonths}>
-          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="3">Last 3 months</SelectItem>
-            <SelectItem value="6">Last 6 months</SelectItem>
-            <SelectItem value="12">Last 12 months</SelectItem>
-          </SelectContent>
-        </Select>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <Select value={months} onValueChange={setMonths}>
+            <SelectTrigger className="w-full sm:w-44"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="3">Last 3 months</SelectItem>
+              <SelectItem value="6">Last 6 months</SelectItem>
+              <SelectItem value="12">Last 12 months</SelectItem>
+              <SelectItem value="custom">Custom date range</SelectItem>
+            </SelectContent>
+          </Select>
+          {months === 'custom' && <>
+            <AnalyticsDatePicker id="analytics-from" label="From" value={customDraft.from} onChange={from => setCustomDraft(range => ({ ...range, from }))} />
+            <AnalyticsDatePicker id="analytics-to" label="To" value={customDraft.to} onChange={to => setCustomDraft(range => ({ ...range, to }))} />
+            <Button type="button" onClick={() => setCustomRange({ ...customDraft })} disabled={!!customRangeError} className="h-9">
+              Apply dates
+            </Button>
+          </>}
+        </div>
+        {months === 'custom' && customRangeError && <p role="alert" className="w-full text-xs text-destructive">{customRangeError}</p>}
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6">
