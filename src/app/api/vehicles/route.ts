@@ -46,7 +46,8 @@ export async function POST(req: NextRequest) {
     purchaseDate, purchasePrice, currentOdometer, notes,
     oilChangeKmInterval, serviceKmInterval, tyreKmInterval, batteryIntervalDays,
   } = body
-  const assignedDriverIds = [...new Set((Array.isArray(body.assignedDriverIds) ? body.assignedDriverIds : body.assignedDriverId ? [body.assignedDriverId] : []).filter((id: unknown): id is string => typeof id === 'string' && id.length > 0))]
+  const requestedDriverIds: unknown[] = Array.isArray(body.assignedDriverIds) ? body.assignedDriverIds : body.assignedDriverId ? [body.assignedDriverId] : []
+  const assignedDriverIds = [...new Set(requestedDriverIds.filter((driverId): driverId is string => typeof driverId === 'string' && driverId.length > 0))]
 
   const dup = await db.vehicle.findFirst({
     where: { OR: [{ vehicleNumber }, { plateNumber }], deletedAt: null },
