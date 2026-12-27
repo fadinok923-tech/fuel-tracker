@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
 
   if (type === 'vehicle') {
     columns = ['Vehicle Number', 'Brand', 'Model', 'Year', 'Plate', 'Fuel Type', 'Tank (L)', 'Driver', 'Status', 'Current Odometer', 'Insurance Expiry', 'Registration Expiry', 'Purchase Price']
-    rows = await db.vehicle.findMany({ where: { deletedAt: null, ...(vehicleId ? { id: vehicleId } : {}) }, include: { assignedDriver: { select: { name: true } } }, orderBy: { vehicleNumber: 'asc' }, take, skip: offset })
+    rows = await db.vehicle.findMany({ where: { deletedAt: null, ...(vehicleId ? { id: vehicleId } : {}) }, include: { assignedDrivers: { where: { deletedAt: null }, select: { name: true }, orderBy: { name: 'asc' } } }, orderBy: { vehicleNumber: 'asc' }, take, skip: offset })
   } else if (type === 'driver') {
     columns = ['Name', 'Mobile', 'License Number', 'License Expiry', 'Assigned Vehicle', 'Status']
     rows = await db.driver.findMany({ where: { deletedAt: null, ...(driverId ? { id: driverId } : {}) }, include: { assignedVehicle: { select: { vehicleNumber: true } } }, orderBy: { name: 'asc' }, take, skip: offset })
@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
     for (const row of rows) {
       let values: any[] = []
       if (type === 'vehicle') {
-        values = [row.vehicleNumber, row.brand, row.model, row.year, row.plateNumber, row.fuelType, row.tankCapacity, row.assignedDriver?.name || '', row.status, row.currentOdometer, row.insuranceExpiry?.toISOString().split('T')[0] || '', row.registrationExpiry?.toISOString().split('T')[0] || '', row.purchasePrice || '']
+        values = [row.vehicleNumber, row.brand, row.model, row.year, row.plateNumber, row.fuelType, row.tankCapacity, row.assignedDrivers?.map((driver: { name: string }) => driver.name).join('; ') || '', row.status, row.currentOdometer, row.insuranceExpiry?.toISOString().split('T')[0] || '', row.registrationExpiry?.toISOString().split('T')[0] || '', row.purchasePrice || '']
       } else if (type === 'driver') {
         values = [row.name, row.mobile, row.licenseNumber, row.licenseExpiry?.toISOString().split('T')[0] || '', row.assignedVehicle?.vehicleNumber || '', row.status]
       } else if (type === 'fuel') {
