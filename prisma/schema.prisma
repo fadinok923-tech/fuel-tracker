@@ -75,7 +75,7 @@ model Vehicle {
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
 
-  assignedDriver Driver? @relation("VehicleDriver")
+  assignedDrivers Driver[] @relation("VehicleDriver")
 
   fuelEntries   FuelEntry[]
   trips         Trip[]
@@ -114,7 +114,7 @@ model Driver {
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
 
-  assignedVehicleId String? @unique
+  assignedVehicleId String?
   userId        String?  @unique
   assignedVehicle   Vehicle? @relation("VehicleDriver", fields: [assignedVehicleId], references: [id])
   user              User?    @relation("DriverAccount", fields: [userId], references: [id], onDelete: SetNull)
@@ -124,6 +124,7 @@ model Driver {
 
   @@index([name])
   @@index([licenseNumber])
+  @@index([assignedVehicleId])
 }
 
 enum DriverStatus {
