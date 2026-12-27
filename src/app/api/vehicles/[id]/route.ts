@@ -3,15 +3,29 @@ import { db } from '@/lib/db'
 import { putAudit } from '@/lib/audit'
 import { canAccessVehicle, forbiddenResponse, getRequestUser, isManager, unauthorizedResponse } from '@/lib/server-auth'
 
+const assignedDriversInclude = {
+  assignedDrivers: {
+    where: { deletedAt: null },
+    select: { id: true, name: true, assignedVehicleId: true },
+    orderBy: { name: 'asc' as const },
+  },
+}
+
+function withDriverCompatibility(vehicle: any) {
+  const assignedDrivers = vehicle.assignedDrivers || []
+  const { assignedDriver: _legacyDriver, ...rest } = vehicle
+  return { ...rest, assignedDrivers, assignedDriver: assignedDrivers[0] || null, assignedDriverId: assignedDrivers[0]?.id || null }
+}
+
 // GET /api/vehicles/[id]
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const user = await getRequestUser(req)
   if (!user) return unauthorizedResponse()
   const { id } = await ctx.params
   if (!canAccessVehicle(user, id)) return forbiddenResponse()
-  const vehicle = await db.vehicle.findUnique({ where: { id }, include: { assignedDriver: true } })
+  const vehicle = await db.vehicle.findUnique({ where: { id }, include: assignedDriversInclude })
   if (!vehicle) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  return NextResponse.json({ vehicle })
+  return NextResponse.json({ vehicle: withDriverCompatibility(vehicle) })
 }
 
 // PUT /api/vehicles/[id] - update vehicle
@@ -21,7 +35,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!isManager(user)) return forbiddenResponse()
   const { id } = await ctx.params
   const body = await req.json()
-  const existing = await db.vehicle.findUnique({ where: { id }, include: { assignedDriver: { select: { id: true } } } })
+  const existing = await db.vehicle.findUnique({ where: { id } })
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   if (body.vehicleNumber || body.plateNumber) {
@@ -56,22 +70,24 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (body.lastTyreChangeKm !== undefined) data.lastTyreChangeKm = body.lastTyreChangeKm === null ? null : Number(body.lastTyreChangeKm)
   if (body.lastBatteryChange !== undefined) data.lastBatteryChange = body.lastBatteryChange ? new Date(body.lastBatteryChange) : null
 
-  if (body.assignedDriverId !== undefined) {
-    if (existing.assignedDriver?.id) {
-      await db.driver.update({ where: { id: existing.assignedDriver.id }, data: { assignedVehicleId: null } }).catch(()=>{})
-    }
-    if (body.assignedDriverId) {
-      await db.driver.updateMany({ where: { assignedVehicleId: id }, data: { assignedVehicleId: null } })
-      await db.driver.update({ where: { id: body.assignedDriverId }, data: { assignedVehicleId: id } })
-      data.assignedDriver = { connect: { id: body.assignedDriverId } }
-    } else {
-      data.assignedDriver = { disconnect: true }
-    }
+  const hasDriverAssignments = body.assignedDriverIds !== undefined || body.assignedDriverId !== undefined
+  const assignedDriverIds = [...new Set((Array.isArray(body.assignedDriverIds) ? body.assignedDriverIds : body.assignedDriverId ? [body.assignedDriverId] : []).filter((driverId: unknown): driverId is string => typeof driverId === 'string' && driverId.length > 0))]
+  if (hasDriverAssignments && assignedDriverIds.length) {
+    const count = await db.driver.count({ where: { id: { in: assignedDriverIds }, deletedAt: null } })
+    if (count !== assignedDriverIds.length) return NextResponse.json({ error: 'One or more selected drivers could not be found' }, { status: 400 })
   }
 
-  const vehicle = await db.vehicle.update({ where: { id }, data, include: { assignedDriver: true } })
+  const vehicle = await db.$transaction(async tx => {
+    if (hasDriverAssignments) {
+      await tx.driver.updateMany({ where: { assignedVehicleId: id, ...(assignedDriverIds.length ? { id: { notIn: assignedDriverIds } } : {}) }, data: { assignedVehicleId: null } })
+      if (assignedDriverIds.length) {
+        await tx.driver.updateMany({ where: { id: { in: assignedDriverIds } }, data: { assignedVehicleId: id } })
+      }
+    }
+    return tx.vehicle.update({ where: { id }, data, include: assignedDriversInclude })
+  })
   await putAudit({ userId: user.id, action: 'UPDATE', entity: 'Vehicle', entityId: id, details: `Updated ${vehicle.vehicleNumber}` })
-  return NextResponse.json({ vehicle })
+  return NextResponse.json({ vehicle: withDriverCompatibility(vehicle) })
 }
 
 // DELETE - soft delete
