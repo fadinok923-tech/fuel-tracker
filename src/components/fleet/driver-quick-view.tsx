@@ -87,8 +87,8 @@ export function DriverQuickView() {
       setDrivers(d.drivers)
       setRecent(f.entries)
       if (v.vehicles[0] && !fuelForm.vehicleId) {
-        setFuelForm((prev: any) => ({ ...prev, vehicleId: v.vehicles[0].id, driverId: v.vehicles[0].assignedDriverId || '' }))
-        setTripForm((prev: any) => ({ ...prev, vehicleId: v.vehicles[0].id, driverId: v.vehicles[0].assignedDriverId || '', startKm: String(v.vehicles[0].currentOdometer) }))
+        setFuelForm((prev: any) => ({ ...prev, vehicleId: v.vehicles[0].id, driverId: user?.role === 'DRIVER' ? (d.drivers[0]?.id || '') : (v.vehicles[0].assignedDriverId || '') }))
+        setTripForm((prev: any) => ({ ...prev, vehicleId: v.vehicles[0].id, driverId: user?.role === 'DRIVER' ? (d.drivers[0]?.id || '') : (v.vehicles[0].assignedDriverId || ''), startKm: String(v.vehicles[0].currentOdometer) }))
       }
     } catch (e: any) { setLoadError(e.message || 'Please check your connection.') }
   }
@@ -529,7 +529,7 @@ export function DriverQuickView() {
               <div className="space-y-1.5"><Label className="text-xs">Vehicle</Label>
                 <Select value={fuelForm.vehicleId} onValueChange={v => {
                   const veh = vehicles.find(x => x.id === v)
-                  setFuelForm({ ...fuelForm, vehicleId: v, driverId: veh?.assignedDriverId || fuelForm.driverId, odometer: veh ? String(veh.currentOdometer) : fuelForm.odometer })
+                  setFuelForm({ ...fuelForm, vehicleId: v, driverId: user?.role === 'DRIVER' ? (drivers[0]?.id || fuelForm.driverId) : (veh?.assignedDriverId || fuelForm.driverId), odometer: veh ? String(veh.currentOdometer) : fuelForm.odometer })
                 }}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>{vehicles.map(v => <SelectItem key={v.id} value={v.id}>{v.vehicleNumber}</SelectItem>)}</SelectContent>
@@ -591,7 +591,7 @@ export function DriverQuickView() {
               <div className="space-y-1.5"><Label className="text-xs">Vehicle</Label>
                 <Select value={tripForm.vehicleId} onValueChange={v => {
                   const veh = vehicles.find(x => x.id === v)
-                  setTripForm({ ...tripForm, vehicleId: v, driverId: veh?.assignedDriverId || tripForm.driverId, startKm: veh ? String(veh.currentOdometer) : tripForm.startKm })
+                  setTripForm({ ...tripForm, vehicleId: v, driverId: user?.role === 'DRIVER' ? (drivers[0]?.id || tripForm.driverId) : (veh?.assignedDriverId || tripForm.driverId), startKm: veh ? String(veh.currentOdometer) : tripForm.startKm })
                 }}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>{vehicles.map(v => <SelectItem key={v.id} value={v.id}>{v.vehicleNumber}</SelectItem>)}</SelectContent>
