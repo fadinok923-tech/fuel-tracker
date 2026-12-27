@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
   const [vehicles, fuelEntries, trips, maintenance, todayTrips] = await Promise.all([
     db.vehicle.findMany({
       where: vehicleWhere,
-      select: { id: true, vehicleNumber: true, vehicleName: true, brand: true, model: true, status: true, currentOdometer: true, assignedDriver: { select: { name: true } } },
+      select: { id: true, vehicleNumber: true, vehicleName: true, brand: true, model: true, status: true, currentOdometer: true, assignedDrivers: { where: { deletedAt: null }, select: { name: true }, orderBy: { name: 'asc' } } },
     }),
     db.fuelEntry.findMany({
       where: { ...fuelTripScope, date: { gte: from, lte: to } },
@@ -141,7 +141,7 @@ export async function GET(req: NextRequest) {
       vehicleName: v.vehicleName,
       brand: v.brand,
       model: v.model,
-      driver: v.assignedDriver?.name || null,
+      driver: v.assignedDrivers.map((driver: { name: string }) => driver.name).join(', ') || null,
       monthlyKm: +vKm.toFixed(0),
       fuelLiters: +vLiters.toFixed(1),
       fuelCost: +vFuelCost.toFixed(2),

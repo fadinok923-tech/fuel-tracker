@@ -61,7 +61,7 @@ async function main() {
   const vehicles: any[] = []
   for (let i = 0; i < vehiclesData.length; i++) {
     const v = await db.vehicle.create({
-      data: { ...vehiclesData[i], assignedDriver: { connect: { id: drivers[i].id } } },
+      data: { ...vehiclesData[i] },
     })
     vehicles.push(v)
     await db.driver.update({ where: { id: drivers[i].id }, data: { assignedVehicleId: v.id } })
