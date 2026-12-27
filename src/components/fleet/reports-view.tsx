@@ -193,7 +193,7 @@ export function ReportsView() {
 }
 
 function rowCell(row: any, type: string, columns: string[]) {
-  if (type === 'vehicle') return [row.vehicleNumber, row.brand, row.model, row.year, row.plateNumber, row.fuelType, row.tankCapacity, row.assignedDriver?.name || '', row.status, fmtNumber(row.currentOdometer), fmtDate(row.insuranceExpiry), fmtDate(row.registrationExpiry), row.purchasePrice ? fmtCurrency(row.purchasePrice) : '']
+  if (type === 'vehicle') return [row.vehicleNumber, row.brand, row.model, row.year, row.plateNumber, row.fuelType, row.tankCapacity, row.assignedDrivers?.map((driver: any) => driver.name).join('; ') || '', row.status, fmtNumber(row.currentOdometer), fmtDate(row.insuranceExpiry), fmtDate(row.registrationExpiry), row.purchasePrice ? fmtCurrency(row.purchasePrice) : '']
   if (type === 'driver') return [row.name, row.mobile, row.licenseNumber, fmtDate(row.licenseExpiry), row.assignedVehicle?.vehicleNumber || '', row.status]
   if (type === 'fuel') return [fmtDate(row.date), row.vehicle?.vehicleNumber, row.driver?.name || '', fmtNumber(row.odometer), fmtNumber(row.previousOdometer), fmtNumber(row.distance), fmtNumber(row.liters, 2), fmtNumber(row.pricePerLiter, 2), fmtCurrency(row.totalCost), row.kmPerLiter ? fmtNumber(row.kmPerLiter, 2) : '—', row.costPerKm ? row.costPerKm.toFixed(3) : '—', row.fuelStation, row.invoiceNumber, row.paymentMethod]
   if (type === 'trip') return [fmtDate(row.date), row.vehicle?.vehicleNumber, row.driver?.name || '', fmtNumber(row.startKm), fmtNumber(row.endKm), fmtNumber(row.distance), row.purpose, row.customer, row.startLocation, row.endLocation, fmtDate(row.timeOut), fmtDate(row.timeIn)]
