@@ -25,7 +25,7 @@ const empty = {
   insuranceExpiry: '', registrationExpiry: '', purchaseDate: '', purchasePrice: '',
   currentOdometer: 0, notes: '',
   oilChangeKmInterval: 5000, serviceKmInterval: 10000, tyreKmInterval: 40000, batteryIntervalDays: 730,
-  assignedDriverId: '',
+  assignedDriverIds: [],
 }
 
 export function VehiclesView() {
@@ -56,7 +56,7 @@ export function VehiclesView() {
   const filtered = vehicles.filter(v => {
     if (!searchQuery) return true
     const q = searchQuery.toLowerCase()
-    return [v.vehicleNumber, v.plateNumber, v.vehicleName, v.brand, v.model, v.assignedDriver?.name].some(f => (f || '').toLowerCase().includes(q))
+    return [v.vehicleNumber, v.plateNumber, v.vehicleName, v.brand, v.model, (v.assignedDrivers || []).map((d: any) => d.name).join(' ')].some(f => (f || '').toLowerCase().includes(q))
   })
 
   const openAdd = () => { setEditing(null); setForm(empty); setModalOpen(true) }
@@ -68,7 +68,7 @@ export function VehiclesView() {
       insuranceExpiry: v.insuranceExpiry ? v.insuranceExpiry.split('T')[0] : '',
       registrationExpiry: v.registrationExpiry ? v.registrationExpiry.split('T')[0] : '',
       purchaseDate: v.purchaseDate ? v.purchaseDate.split('T')[0] : '',
-      assignedDriverId: v.assignedDriverId || '',
+      assignedDriverIds: (v.assignedDrivers || (v.assignedDriverId ? [{ id: v.assignedDriverId }] : [])).map((d: any) => d.id),
     })
     setModalOpen(true)
   }
@@ -156,7 +156,7 @@ export function VehiclesView() {
                           <div className="text-sm">{v.brand} {v.model}</div>
                           <div className="text-xs text-muted-foreground">{v.year}</div>
                         </TableCell>
-                        <TableCell className="text-sm">{v.assignedDriver?.name || <span className="text-muted-foreground italic">—</span>}</TableCell>
+                        <TableCell className="text-sm">{v.assignedDrivers?.length ? v.assignedDrivers.map((d: any) => d.name).join(', ') : <span className="text-muted-foreground italic">—</span>}</TableCell>
                         <TableCell>
                           <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${FUEL_TYPE_COLORS[v.fuelType] || ''}`}>{v.fuelType}</span>
                         </TableCell>
@@ -203,14 +203,29 @@ export function VehiclesView() {
             <Field label="Vehicle Name">
               <Input value={form.vehicleName} onChange={e => setForm({ ...form, vehicleName: e.target.value })} placeholder="Delivery Van 1" />
             </Field>
-            <Field label="Assigned Driver">
-              <Select value={form.assignedDriverId} onValueChange={v => setForm({ ...form, assignedDriverId: v === 'none' ? '' : v })}>
-                <SelectTrigger><SelectValue placeholder="Select driver" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">— Unassigned —</SelectItem>
-                  {drivers.map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+            <Field label="Assigned Drivers">
+              <div className="max-h-40 overflow-y-auto rounded-md border p-2 space-y-1">
+                {drivers.length === 0 ? <p className="text-xs text-muted-foreground">Add driver profiles first.</p> : drivers.map(d => {
+                  const checked = (form.assignedDriverIds || []).includes(d.id)
+                  return (
+                    <label key={d.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={event => setForm({
+                          ...form,
+                          assignedDriverIds: event.target.checked
+                            ? [...new Set([...(form.assignedDriverIds || []), d.id])]
+                            : (form.assignedDriverIds || []).filter((id: string) => id !== d.id),
+                        })}
+                      />
+                      <span>{d.name}</span>
+                      {d.assignedVehicleId && d.assignedVehicleId !== editing?.id && <span className="ml-auto text-xs text-muted-foreground">currently assigned</span>}
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">Select every driver who uses this vehicle.</p>
             </Field>
             <Field label="Brand">
               <Input value={form.brand} onChange={e => setForm({ ...form, brand: e.target.value })} placeholder="Toyota" />
