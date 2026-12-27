@@ -71,7 +71,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (body.lastBatteryChange !== undefined) data.lastBatteryChange = body.lastBatteryChange ? new Date(body.lastBatteryChange) : null
 
   const hasDriverAssignments = body.assignedDriverIds !== undefined || body.assignedDriverId !== undefined
-  const assignedDriverIds = [...new Set((Array.isArray(body.assignedDriverIds) ? body.assignedDriverIds : body.assignedDriverId ? [body.assignedDriverId] : []).filter((driverId: unknown): driverId is string => typeof driverId === 'string' && driverId.length > 0))]
+  const requestedDriverIds: unknown[] = Array.isArray(body.assignedDriverIds) ? body.assignedDriverIds : body.assignedDriverId ? [body.assignedDriverId] : []
+  const assignedDriverIds = [...new Set(requestedDriverIds.filter((driverId): driverId is string => typeof driverId === 'string' && driverId.length > 0))]
   if (hasDriverAssignments && assignedDriverIds.length) {
     const count = await db.driver.count({ where: { id: { in: assignedDriverIds }, deletedAt: null } })
     if (count !== assignedDriverIds.length) return NextResponse.json({ error: 'One or more selected drivers could not be found' }, { status: 400 })
